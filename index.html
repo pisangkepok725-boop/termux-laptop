@@ -17,7 +17,7 @@ html,body{height:100%;margin:0;background:#000;color:#e0e0e0;font-family:Consola
 </style>
 </head>
 <body>
-<div id="bar">Termux Laptop v2 &mdash; terminal simulasi di browser (bukan Termux Android asli)</div>
+<div id="bar">Termux Laptop v3 &mdash; terminal simulasi di browser (bukan Termux Android asli)</div>
 <div id="term" onclick="if(!getSelection().toString())inp.focus()">
 <div id="out"></div>
 <div id="line"><span id="ps"></span><input id="in" autocomplete="off" spellcheck="false" autofocus></div>
@@ -116,6 +116,7 @@ C.help=function(){return [
 "Jaringan: ping curl wget",
 "Paket  : pkg install|remove|update|upgrade|list-installed|search",
 "Program: python node git cowsay figlet (pasang dulu dengan pkg) js calc",
+"Baru   : sh file.sh, download, upload, sed, tr, cut, tac, tee, diff, base64, basename, dirname, fortune, guess (game), man, reset",
 "Lain   : theme [hijau|putih|biru|kuning], termux-setup-storage, termux-info, sleep",
 "Fitur  : pipe |, && , > , >> , $VAR, * , Tab, panah atas/bawah, Ctrl+L, Ctrl+C"].join("\n");};
 C.ls=function(a){
@@ -238,10 +239,10 @@ C.calc=function(a){var e=a.join(" ");if(!/^[\d\s+\-*\/().%^e]+$/i.test(e))fail("
 C.theme=function(a){
   var t={hijau:["#00e676"],putih:["#e0e0e0"],biru:["#64b5f6"],kuning:["#ffd54f"]};
   if(!t[a[0]])return "pemakaian: theme hijau|putih|biru|kuning";
-  term.style.color=t[a[0]][0];return "";
+  term.style.color=t[a[0]][0];try{localStorage.setItem(KEY+"-theme",t[a[0]][0]);}catch(e){}return "";
 };
 C["termux-setup-storage"]=function(){if(!("/home/storage" in fs)){fs["/home/storage"]=null;fs["/home/storage/downloads"]=null;fs["/home/storage/shared"]=null;save();}return "Folder ~/storage dibuat (simulasi).";};
-C["termux-info"]=function(){return "Termux Laptop v2 (simulasi)\nPaket terpasang: "+(inst.join(", ")||"-");};
+C["termux-info"]=function(){return "Termux Laptop v3 (simulasi)\nPaket terpasang: "+(inst.join(", ")||"-");};
 C.chmod=function(){return "";};
 C.ping=async function(a){
   var h=a[0]||"localhost",o="PING "+h+" (simulasi)";
@@ -326,6 +327,89 @@ C.git=function(a){
   return "git (simulasi): tersedia init, add, status, commit -m, log";
 };
 
+
+async function execQuiet(line){
+  var toks=tokenize(line),groups=[[]];
+  toks.forEach(function(t){if(t.op&&(t.v==="&&"||t.v===";"))groups.push([]);else groups[groups.length-1].push(t);});
+  for(var g=0;g<groups.length;g++)if(groups[g].length)await runPipe(groups[g]);
+}
+C.sh=C.bash=C.source=async function(a){
+  var p=resolve(a[0]);if(!isFile(p))fail(a[0]+": tidak ada file itu");
+  var L=lines(fs[p]);
+  for(var i=0;i<L.length;i++){var l=L[i].trim();if(!l||l[0]==="#")continue;await execQuiet(l);}
+  return "";
+};
+C.download=function(a){
+  var p=resolve(a[0]);if(!isFile(p))fail("download: '"+a[0]+"' tidak ada");
+  var b=new Blob([fs[p]],{type:"text/plain"}),u=URL.createObjectURL(b),l=document.createElement("a");
+  l.href=u;l.download=p.split("/").pop();document.body.appendChild(l);l.click();document.body.removeChild(l);
+  return "Mengunduh "+l.download+" ke komputer ...";
+};
+C.upload=function(){
+  var f=document.createElement("input");f.type="file";f.multiple=true;
+  f.onchange=function(){
+    [].forEach.call(f.files,function(x){
+      var r=new FileReader();
+      r.onload=function(){fs[join(cwd,x.name)]=String(r.result);save();print("Diunggah: "+x.name+" ("+x.size+" byte)","g");};
+      r.readAsText(x);
+    });
+  };
+  f.click();return "Pilih file (teks) di dialog ...";
+};
+C.sed=function(a,s){
+  var e=a[0]||"",m=e.match(/^s(.)(.*?)\1(.*?)\1(g?)$/);
+  if(!m)fail("sed: hanya mendukung s/lama/baru/ atau s/lama/baru/g");
+  var re=new RegExp(m[2],m[4]?"g":"");
+  return lines(readIn(a.slice(1),s,"sed")).map(function(l){return l.replace(re,m[3]);}).join("\n");
+};
+C.tr=function(a,s){
+  if(a.length<2)fail("tr: pemakaian tr dari ke");
+  return (s||"").split("").map(function(c){var i=a[0].indexOf(c);return i>=0?(a[1][i]||a[1][a[1].length-1]):c;}).join("");
+};
+C.cut=function(a,s){
+  var d="\t",f=1,x=a.slice(),i;
+  if((i=x.indexOf("-d"))>=0){d=x[i+1];x.splice(i,2);}
+  if((i=x.indexOf("-f"))>=0){f=+x[i+1];x.splice(i,2);}
+  return lines(readIn(x,s,"cut")).map(function(l){return l.split(d)[f-1]||"";}).join("\n");
+};
+C.tac=function(a,s){return lines(readIn(a,s,"tac")).reverse().join("\n");};
+C.tee=function(a,s){if(!a[0])fail("tee: perlu nama file");fs[resolve(a[0])]=(s||"")+"\n";save();return s||"";};
+C.diff=function(a){
+  var A=lines(readIn([a[0]],null,"diff")),B=lines(readIn([a[1]],null,"diff")),o=[],n=Math.max(A.length,B.length);
+  for(var i=0;i<n;i++)if(A[i]!==B[i]){if(A[i]!==undefined)o.push("< "+A[i]);if(B[i]!==undefined)o.push("> "+B[i]);}
+  return o.length?o.join("\n"):"";
+};
+C.base64=function(a,s){
+  var d=a.indexOf("-d")>=0,x=a.filter(function(v){return v[0]!=="-";}),t=readIn(x,s,"base64").replace(/\n$/,"");
+  try{return d?decodeURIComponent(escape(atob(t))):btoa(unescape(encodeURIComponent(t)));}catch(e){fail("base64: data tidak valid");}
+};
+C.basename=function(a){return (a[0]||"").split("/").filter(Boolean).pop()||"/";};
+C.dirname=function(a){var p=(a[0]||"").replace(/\/+$/,"");var i=p.lastIndexOf("/");return i<0?".":(p.slice(0,i)||"/");};
+C.fortune=function(){var f=["Kode yang jalan hari ini lebih baik dari kode sempurna besok.","Banyak error itu tanda kamu sedang belajar.","Simpan dulu, baru eksperimen.","Terminal tidak menggigit, ketik saja.","Satu perintah sehari, jadi mahir tanpa terasa."];return f[Math.floor(Math.random()*f.length)];};
+C.reset=function(){
+  if(["-y"].indexOf(a0())<0)return "Ini menghapus SEMUA file, paket, dan git di terminal ini. Ketik: reset -y";
+  localStorage.removeItem(KEY);localStorage.removeItem(KEY+"-pkg");localStorage.removeItem(KEY+"-git");
+  setTimeout(function(){location.reload();},500);return "Direset, memuat ulang ...";
+};
+var lastArgs=[];function a0(){return lastArgs[0];}
+C.guess=function(){
+  var n=1+Math.floor(Math.random()*100),tries=0;
+  game=function(l){
+    var v=parseInt(l,10);
+    if(l==="q"){game=null;print("Game selesai. Angkanya "+n+".","y");return;}
+    if(isNaN(v)){print("Ketik angka 1-100 (atau q untuk keluar).","r");return;}
+    tries++;
+    if(v<n)print("Terlalu kecil.","y");else if(v>n)print("Terlalu besar.","y");
+    else{print("Benar! Angkanya "+n+", dalam "+tries+" tebakan.","g");game=null;}
+  };
+  return "Tebak angka 1-100! Ketik angka lalu Enter (q untuk keluar).";
+};
+C.man=function(a){
+  var d={ls:"ls [-a] [-l] [folder]: daftar isi folder",grep:"grep [-i -v -c] pola [file]: cari baris",sed:"sed s/lama/baru/g [file]: ganti teks",pkg:"pkg install|remove|search|list-installed",nano:"nano file: editor teks (Ctrl+S simpan, Ctrl+X keluar)",sh:"sh file.sh: jalankan skrip baris demi baris",download:"download file: unduh file ke komputer",upload:"upload: unggah file teks dari komputer ke folder ini"};
+  return d[a[0]]||("man: tidak ada halaman untuk '"+(a[0]||"")+"'. Coba: help");
+};
+var game=null;
+
 function editor(a){
   var n=a[0];if(!n)fail("pemakaian: nano namafile");
   var p=resolve(n);if(isDir(p))fail("nano: '"+n+"' adalah direktori");
@@ -391,7 +475,7 @@ async function runPipe(toks){
       fail(name+": perintah tidak ditemukan");
     }
     if(name!=="echo"&&name!=="grep"&&name!=="js"&&name!=="calc")args=expand(args);
-    var r=await fn(args,data);
+    lastArgs=args;var r=await fn(args,data);
     last=r;data=typeof r==="object"&&r!==null?r.text:String(r==null?"":r);
     if(redir&&i===cmds.length-1){
       if(!redir.f)fail("redirect: nama file kosong");
@@ -405,6 +489,7 @@ async function runPipe(toks){
 }
 async function run(raw){
   out.innerHTML+=ps.innerHTML+esc(raw)+"\n";
+  if(game){game(raw.trim());return;}
   var line=raw.trim();if(!line)return;
   hist.push(line);hi=hist.length;
   var toks=tokenize(line),groups=[[]];
@@ -439,7 +524,10 @@ inp.addEventListener("keydown",async function(e){
 });
 
 load();
-print("Selamat datang di Termux Laptop v2!","g");
+try{var th=localStorage.getItem(KEY+"-theme");if(th)term.style.color=th;}catch(e){}
+if(!isFile("/home/.bashrc")){fs["/home/.bashrc"]="# Dijalankan setiap terminal dibuka. Tambah alias favoritmu di sini.\nalias ll='ls -l'\nalias cls=clear\n";save();}
+(async function(){var L=lines(fs["/home/.bashrc"]);for(var i=0;i<L.length;i++){var l=L[i].trim();if(l&&l[0]!=="#"){try{await execQuiet(l);}catch(e){}}}})();
+print("Selamat datang di Termux Laptop v3!","g");
 print("Ketik 'help' untuk daftar perintah. Coba: pkg install cowsay && cowsay halo\n");
 setPrompt();inp.focus();
 </script>
