@@ -8,147 +8,440 @@
 html,body{height:100%;margin:0;background:#000;color:#e0e0e0;font-family:Consolas,"DejaVu Sans Mono",monospace;font-size:15px}
 #bar{background:#1b1b1b;padding:6px 12px;color:#9e9e9e;font-size:13px;border-bottom:1px solid #333}
 #term{height:calc(100% - 32px);overflow-y:auto;padding:10px;box-sizing:border-box;white-space:pre-wrap;word-wrap:break-word;cursor:text}
-.g{color:#4caf50}.b{color:#64b5f6}.r{color:#ef5350}.y{color:#ffd54f}
+.g{color:#4caf50}.b{color:#64b5f6}.r{color:#ef5350}.y{color:#ffd54f}.c{color:#4dd0e1}
 #line{display:flex}
-#in{flex:1;background:transparent;border:0;outline:0;color:#e0e0e0;font:inherit;caret-color:#4caf50}
+#in{flex:1;background:transparent;border:0;outline:0;color:inherit;font:inherit;caret-color:#4caf50}
+#ed{display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:#101010;z-index:5;flex-direction:column}
+#ed .h{background:#263238;color:#fff;padding:6px 12px;font-size:13px}
+#ed textarea{flex:1;background:#101010;color:#e0e0e0;border:0;outline:0;padding:10px;font:inherit;resize:none}
 </style>
 </head>
 <body>
-<div id="bar">Termux Laptop &mdash; terminal simulasi di browser (bukan Termux Android asli)</div>
-<div id="term" onclick="document.getElementById('in').focus()">
+<div id="bar">Termux Laptop v2 &mdash; terminal simulasi di browser (bukan Termux Android asli)</div>
+<div id="term" onclick="if(!getSelection().toString())inp.focus()">
 <div id="out"></div>
 <div id="line"><span id="ps"></span><input id="in" autocomplete="off" spellcheck="false" autofocus></div>
 </div>
+<div id="ed"><div class="h" id="edh"></div><textarea id="eta" spellcheck="false"></textarea></div>
 <script>
-var KEY = "termux-laptop-fs";
-var fs = null, cwd = "/home", hist = [], hi = 0;
-var out = document.getElementById("out"), inp = document.getElementById("in"), ps = document.getElementById("ps"), term = document.getElementById("term");
+var KEY="termux-laptop-fs", fs, cwd="/home", env={HOME:"/home",USER:"u0_a1",SHELL:"bash",PREFIX:"/usr",PWD:"/home"};
+var aliases={ll:"ls -l",la:"ls -a"}, hist=[], hi=0, busy=false, t0=Date.now(), inst=[], gits={}, theme=0;
+var out=document.getElementById("out"), inp=document.getElementById("in"), ps=document.getElementById("ps"), term=document.getElementById("term");
+var PKGS={python:"Bahasa Python",nodejs:"Node.js JavaScript",git:"Sistem versi git",curl:"Unduh lewat URL",wget:"Pengunduh file",vim:"Editor vim",cowsay:"Sapi bicara",figlet:"Teks besar",htop:"Monitor proses",openssh:"SSH",clang:"Kompiler C",php:"Bahasa PHP",ruby:"Bahasa Ruby"};
+var NEED={python:"python",node:"nodejs",git:"git",cowsay:"cowsay",figlet:"figlet",php:"php",ruby:"ruby"};
 
-function load() {
-  try { fs = JSON.parse(localStorage.getItem(KEY)); } catch (e) { fs = null; }
-  if (!fs) {
-    fs = { "/": null, "/home": null, "/home/halo.txt": "Halo! Selamat datang di Termux Laptop.\n" };
-  }
+function load(){
+  try{fs=JSON.parse(localStorage.getItem(KEY));}catch(e){fs=null;}
+  if(!fs)fs={"/":null,"/home":null,"/home/halo.txt":"Halo! Selamat datang di Termux Laptop.\nBaris kedua.\n"};
+  try{inst=JSON.parse(localStorage.getItem(KEY+"-pkg"))||[];}catch(e){inst=[];}
+  try{gits=JSON.parse(localStorage.getItem(KEY+"-git"))||{};}catch(e){gits={};}
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(fs)); } catch (e) {} }
-function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
-function print(s, c) { out.innerHTML += (c ? '<span class="' + c + '">' : "") + esc(s) + (c ? "</span>" : "") + "\n"; term.scrollTop = term.scrollHeight; }
-function prompt() { ps.innerHTML = '<span class="g">u0_a1</span>:<span class="b">' + esc(cwd === "/home" ? "~" : cwd) + "</span> $&nbsp;"; }
+function save(){try{localStorage.setItem(KEY,JSON.stringify(fs));localStorage.setItem(KEY+"-pkg",JSON.stringify(inst));localStorage.setItem(KEY+"-git",JSON.stringify(gits));}catch(e){}}
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+function print(s,c){out.innerHTML+=(c?'<span class="'+c+'">':"")+esc(s)+(c?"</span>":"")+"\n";term.scrollTop=term.scrollHeight;}
+function printH(h){out.innerHTML+=h+"\n";term.scrollTop=term.scrollHeight;}
+function setPrompt(){ps.innerHTML='<span class="g">u0_a1</span>:<span class="b">'+esc(cwd==="/home"?"~":cwd)+"</span> $&nbsp;";}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function fail(m){throw new Error(m);}
 
-function resolve(p) {
-  if (!p) return cwd;
-  var parts = (p[0] === "/" ? p : (p[0] === "~" ? "/home" + p.slice(1) : cwd + "/" + p)).split("/"), st = [];
-  for (var i = 0; i < parts.length; i++) {
-    if (!parts[i] || parts[i] === ".") continue;
-    if (parts[i] === "..") st.pop(); else st.push(parts[i]);
-  }
-  return "/" + st.join("/");
+function resolve(p){
+  if(!p)return cwd;
+  if(p==="~"||p.indexOf("~/")===0)p="/home"+p.slice(1);
+  var parts=(p[0]==="/"?p:cwd+"/"+p).split("/"),st=[];
+  for(var i=0;i<parts.length;i++){if(!parts[i]||parts[i]===".")continue;if(parts[i]==="..")st.pop();else st.push(parts[i]);}
+  return "/"+st.join("/");
 }
-function isDir(p) { return p === "/" || (p in fs && fs[p] === null); }
-function isFile(p) { return p in fs && fs[p] !== null; }
-function children(d) {
-  var r = [], pre = d === "/" ? "/" : d + "/";
-  for (var k in fs) {
-    if (k !== d && k.indexOf(pre) === 0 && k.slice(pre.length).indexOf("/") < 0) r.push(k.slice(pre.length));
-  }
+function isDir(p){return p==="/"||(p in fs&&fs[p]===null);}
+function isFile(p){return p in fs&&fs[p]!==null;}
+function kids(d){
+  var r=[],pre=d==="/"?"/":d+"/";
+  for(var k in fs)if(k!==d&&k.indexOf(pre)===0&&k.slice(pre.length).indexOf("/")<0)r.push(k.slice(pre.length));
   return r.sort();
 }
+function join(d,n){return(d==="/"?"":d)+"/"+n;}
+function under(p){var r=[];for(var k in fs)if(k===p||k.indexOf(p+"/")===0)r.push(k);return r;}
+function glob(pat){
+  var re=new RegExp("^"+pat.replace(/[.+^${}()|[\]\\]/g,"\\$&").replace(/\*/g,".*").replace(/\?/g,".")+"$");
+  return function(n){return re.test(n);};
+}
+function readIn(a,stdin,cmd){
+  if(!a.length){if(stdin===null)fail(cmd+": perlu nama file");return stdin;}
+  var o="";
+  a.forEach(function(n){var p=resolve(n);if(!isFile(p))fail(cmd+": "+n+": tidak ada file itu");o+=fs[p];});
+  return o;
+}
+function lines(s){var l=s.split("\n");if(l[l.length-1]==="")l.pop();return l;}
+function need(c){if(NEED[c]&&inst.indexOf(NEED[c])<0)fail(c+": perintah tidak ditemukan. Pasang dengan: pkg install "+NEED[c]);}
+function sz(p){return isFile(p)?fs[p].length:4096;}
 
-var cmds = {
-  help: function () {
-    print("Perintah: help ls cd pwd cat echo mkdir touch rm clear date whoami uname neofetch history pkg python node git ping");
-    print("Tips: panah atas/bawah = riwayat, Tab = lengkapi nama.");
-  },
-  ls: function (a) {
-    var p = resolve(a[0]);
-    if (isFile(p)) return print(a[0]);
-    if (!isDir(p)) return print("ls: tidak dapat mengakses '" + a[0] + "': tidak ada", "r");
-    var c = children(p).map(function (n) { return isDir((p === "/" ? "" : p) + "/" + n) ? n + "/" : n; });
-    print(c.join("  "));
-  },
-  cd: function (a) {
-    var p = resolve(a[0] || "~");
-    if (isDir(p)) cwd = p; else print("cd: " + a[0] + ": tidak ada direktori itu", "r");
-  },
-  pwd: function () { print(cwd); },
-  cat: function (a) {
-    if (!a[0]) return print("cat: perlu nama file", "r");
-    var p = resolve(a[0]);
-    if (isFile(p)) print(fs[p].replace(/\n$/, "")); else print("cat: " + a[0] + ": tidak ada file itu", "r");
-  },
-  echo: function (a, raw) {
-    var m = raw.match(/^echo\s+(.*?)\s*(>>?)\s*(\S+)\s*$/);
-    if (m) {
-      var p = resolve(m[3]), t = m[1].replace(/^["']|["']$/g, "") + "\n";
-      fs[p] = (m[2] === ">>" && isFile(p) ? fs[p] : "") + t; save();
-    } else print(a.join(" ").replace(/^["']|["']$/g, ""));
-  },
-  mkdir: function (a) { a.forEach(function (n) { var p = resolve(n); if (p in fs) print("mkdir: '" + n + "' sudah ada", "r"); else { fs[p] = null; save(); } }); },
-  touch: function (a) { a.forEach(function (n) { var p = resolve(n); if (!(p in fs)) { fs[p] = ""; save(); } }); },
-  rm: function (a) {
-    var f = a.filter(function (x) { return x[0] !== "-"; });
-    f.forEach(function (n) {
-      var p = resolve(n);
-      if (!(p in fs)) return print("rm: '" + n + "' tidak ada", "r");
-      if (isDir(p) && a.join(" ").indexOf("-r") < 0) return print("rm: '" + n + "' adalah direktori (pakai -r)", "r");
-      for (var k in fs) if (k === p || k.indexOf(p + "/") === 0) delete fs[k];
-      save();
-    });
-  },
-  clear: function () { out.innerHTML = ""; },
-  date: function () { print(new Date().toString()); },
-  whoami: function () { print("u0_a1"); },
-  uname: function () { print("Linux localhost 5.10 #1 SMP aarch64 Android (simulasi)"); },
-  history: function () { hist.forEach(function (h, i) { print((i + 1) + "  " + h); }); },
-  neofetch: function () {
-    print("u0_a1@termux-laptop", "g");
-    print("OS: Termux Laptop (simulasi)\nShell: bash-web\nBrowser: " + navigator.userAgent.split(" ").slice(-1)[0] + "\nLayar: " + screen.width + "x" + screen.height);
-  },
-  pkg: function (a) {
-    if (a[0] === "install" && a[1]) {
-      print("Reading package lists... Done");
-      print("Menginstal " + a.slice(1).join(" ") + " ...", "y");
-      print("(simulasi: tidak ada paket sungguhan yang dipasang di browser)", "y");
-    } else if (a[0] === "update" || a[0] === "upgrade") print("Semua paket sudah terbaru.", "g");
-    else print("pemakaian: pkg install <paket> | pkg update");
-  },
-  python: function () { print("Python asli tidak ada di browser. Untuk JavaScript, ketik: js 1+2", "y"); },
-  node: function () { cmds.python(); },
-  git: function (a) { print(a[0] === "--version" ? "git version 2.x (simulasi)" : "git (simulasi): perintah belum tersedia di browser", "y"); },
-  ping: function (a) { print("PING " + (a[0] || "localhost") + " (simulasi)\n64 bytes: time=12 ms\n64 bytes: time=11 ms"); },
-  js: function (a, raw) {
-    try { print(String(eval(raw.replace(/^js\s+/, "")))); } catch (e) { print(e.message, "r"); }
+function tree(d,pre){
+  var o="",k=kids(d);
+  k.forEach(function(n,i){
+    var last=i===k.length-1,p=join(d,n);
+    o+=pre+(last?"└── ":"├── ")+n+"\n";
+    if(isDir(p))o+=tree(p,pre+(last?"    ":"│   "));
+  });
+  return o;
+}
+function pyRun(src){
+  var o=[];
+  src.split(/\n|;/).forEach(function(l){
+    var m=l.trim().match(/^print\((.*)\)$/);
+    if(!m)return;
+    var e=m[1].replace(/\*\*/g,"**").replace(/\bTrue\b/g,"true").replace(/\bFalse\b/g,"false");
+    try{o.push(String(eval(e)));}catch(x){o.push("NameError / SyntaxError: "+x.message);}
+  });
+  return o.join("\n");
+}
+function nodeRun(src){
+  var o=[],con={log:function(){o.push([].slice.call(arguments).join(" "));}};
+  try{new Function("console",src)(con);}catch(e){o.push(e.name+": "+e.message);}
+  return o.join("\n");
+}
+function figlet(t){
+  var big={A:["  /\\  "," /--\\ ","/    \\"],};
+  return "== "+t.toUpperCase().split("").join(" ")+" ==";
+}
+function cowsay(t){
+  var l=" "+new Array(t.length+3).join("_"),b=" "+new Array(t.length+3).join("-");
+  return l+"\n< "+t+" >\n"+b+"\n        \\   ^__^\n         \\  (oo)\\_______\n            (__)\\       )\\/\\\n                ||----w |\n                ||     ||";
+}
+function fmtUp(){var s=Math.floor((Date.now()-t0)/1000);return Math.floor(s/60)+" menit, "+s%60+" detik";}
+
+var C={};
+C.help=function(){return [
+"Berkas : ls cd pwd cat echo mkdir touch rm rmdir cp mv tree find du stat",
+"Teks   : head tail wc grep sort uniq rev nl seq nano vim",
+"Sistem : date cal whoami hostname uname uptime free df ps top env export alias which clear history neofetch exit",
+"Jaringan: ping curl wget",
+"Paket  : pkg install|remove|update|upgrade|list-installed|search",
+"Program: python node git cowsay figlet (pasang dulu dengan pkg) js calc",
+"Lain   : theme [hijau|putih|biru|kuning], termux-setup-storage, termux-info, sleep",
+"Fitur  : pipe |, && , > , >> , $VAR, * , Tab, panah atas/bawah, Ctrl+L, Ctrl+C"].join("\n");};
+C.ls=function(a){
+  var fl=a.filter(function(x){return x[0]==="-";}).join(""),ar=a.filter(function(x){return x[0]!=="-";});
+  var p=resolve(ar[0]);
+  if(isFile(p))return ar[0];
+  if(!isDir(p))fail("ls: tidak dapat mengakses '"+ar[0]+"': tidak ada");
+  var k=kids(p).filter(function(n){return fl.indexOf("a")>=0||n[0]!==".";});
+  var tx=[],ht=[];
+  k.forEach(function(n){
+    var q=join(p,n),d=isDir(q);
+    var t=fl.indexOf("l")>=0?(d?"drwx------":"-rw-------")+" 1 u0_a1 u0_a1 "+String(sz(q)).padStart(5)+" Des  7 "+n+(d?"/":""):n+(d?"/":"");
+    tx.push(t);
+    ht.push(d?'<span class="b">'+esc(t)+"</span>":esc(t));
+  });
+  var sep=fl.indexOf("l")>=0?"\n":"  ";
+  return {text:tx.join("\n"),html:ht.join(sep)};
+};
+C.cd=function(a){var p=resolve(a[0]||"~");if(!isDir(p))fail("cd: "+a[0]+": tidak ada direktori itu");cwd=p;env.PWD=p;return "";};
+C.pwd=function(){return cwd;};
+C.cat=function(a,s){var x=a.filter(function(v){return v[0]!=="-";});return readIn(x,s,"cat").replace(/\n$/,"");};
+C.echo=function(a){return a.join(" ");};
+C.mkdir=function(a){a.filter(function(x){return x[0]!=="-";}).forEach(function(n){var p=resolve(n),pf=a.indexOf("-p")>=0;
+  if(pf){var s=p.split("/").filter(Boolean),c="";s.forEach(function(x){c+="/"+x;if(!(c in fs))fs[c]=null;});}
+  else{if(p in fs)fail("mkdir: '"+n+"' sudah ada");var par=p.slice(0,p.lastIndexOf("/"))||"/";if(!isDir(par))fail("mkdir: tidak bisa membuat '"+n+"': induknya tidak ada");fs[p]=null;}});save();return "";};
+C.rmdir=function(a){a.forEach(function(n){var p=resolve(n);if(!isDir(p))fail("rmdir: '"+n+"' bukan direktori");if(kids(p).length)fail("rmdir: '"+n+"' tidak kosong");delete fs[p];});save();return "";};
+C.touch=function(a){a.forEach(function(n){var p=resolve(n);if(!(p in fs))fs[p]="";});save();return "";};
+C.rm=function(a){
+  var r=a.join(" ").match(/-\w*[rR]/),f=a.join(" ").indexOf("-f")>=0||a.join(" ").match(/-\w*f/);
+  a.filter(function(x){return x[0]!=="-";}).forEach(function(n){
+    var p=resolve(n);
+    if(!(p in fs)){if(!f)fail("rm: '"+n+"' tidak ada");return;}
+    if(isDir(p)&&!r)fail("rm: '"+n+"' adalah direktori (pakai -r)");
+    under(p).forEach(function(k){delete fs[k];});
+  });
+  save();return "";
+};
+C.cp=function(a){
+  var r=a.indexOf("-r")>=0,x=a.filter(function(v){return v[0]!=="-";});
+  if(x.length<2)fail("cp: perlu sumber dan tujuan");
+  var d=resolve(x[x.length-1]);
+  x.slice(0,-1).forEach(function(n){
+    var s=resolve(n);if(!(s in fs))fail("cp: '"+n+"' tidak ada");
+    if(isDir(s)&&!r)fail("cp: '"+n+"' adalah direktori (pakai -r)");
+    var base=s.split("/").pop(),t=isDir(d)?join(d,base):d;
+    under(s).forEach(function(k){fs[t+k.slice(s.length)]=fs[k];});
+  });
+  save();return "";
+};
+C.mv=function(a){
+  if(a.length<2)fail("mv: perlu sumber dan tujuan");
+  var d=resolve(a[a.length-1]);
+  a.slice(0,-1).forEach(function(n){
+    var s=resolve(n);if(!(s in fs))fail("mv: '"+n+"' tidak ada");
+    var base=s.split("/").pop(),t=isDir(d)?join(d,base):d,l=under(s);
+    l.forEach(function(k){fs[t+k.slice(s.length)]=fs[k];});
+    l.forEach(function(k){if(k.indexOf(t)!==0||k===s)delete fs[k];});
+  });
+  save();return "";
+};
+C.head=function(a,s){var n=10,x=a.slice();var i=x.indexOf("-n");if(i>=0){n=+x[i+1];x.splice(i,2);}return lines(readIn(x,s,"head")).slice(0,n).join("\n");};
+C.tail=function(a,s){var n=10,x=a.slice();var i=x.indexOf("-n");if(i>=0){n=+x[i+1];x.splice(i,2);}return lines(readIn(x,s,"tail")).slice(-n).join("\n");};
+C.wc=function(a,s){var t=readIn(a.filter(function(v){return v[0]!=="-";}),s,"wc");return lines(t).length+" "+(t.trim()?t.trim().split(/\s+/).length:0)+" "+t.length;};
+C.grep=function(a,s){
+  var fl=a.filter(function(x){return x[0]==="-";}).join(""),x=a.filter(function(v){return v[0]!=="-";});
+  if(!x.length)fail("grep: perlu pola");
+  var pat=x.shift(),re;try{re=new RegExp(pat,fl.indexOf("i")>=0?"i":"");}catch(e){fail("grep: pola tidak valid");}
+  var l=lines(readIn(x,s,"grep")).filter(function(v){return re.test(v)!==(fl.indexOf("v")>=0);});
+  if(fl.indexOf("c")>=0)return String(l.length);
+  return l.join("\n");
+};
+C.find=function(a){
+  var d=resolve(a[0]&&a[0][0]!=="-"?a[0]:"."),i=a.indexOf("-name"),m=i>=0?glob(a[i+1]):function(){return true;},o=[];
+  if(!isDir(d))fail("find: '"+a[0]+"': tidak ada");
+  under(d).forEach(function(k){if(m(k.split("/").pop()))o.push(k===d?(a[0]||"."):(a[0]&&a[0][0]!=="-"?a[0].replace(/\/$/,""):".")+k.slice(d.length));});
+  return o.sort().join("\n");
+};
+C.tree=function(a){var p=resolve(a[0]);if(!isDir(p))fail("tree: '"+a[0]+"' tidak ada");return (a[0]||".")+"\n"+tree(p,"").replace(/\n$/,"");};
+C.du=function(a){var p=resolve(a[0]);if(!(p in fs)&&p!=="/")fail("du: tidak ada");var t=0;under(p).forEach(function(k){t+=sz(k);});return t+"\t"+(a[0]||".");};
+C.stat=function(a){var p=resolve(a[0]);if(!(p in fs)&&p!=="/")fail("stat: '"+a[0]+"' tidak ada");return "File: "+a[0]+"\nUkuran: "+sz(p)+"\nJenis: "+(isDir(p)?"direktori":"file biasa");};
+C.sort=function(a,s){var l=lines(readIn(a.filter(function(v){return v[0]!=="-";}),s,"sort")).sort();if(a.indexOf("-r")>=0)l.reverse();return l.join("\n");};
+C.uniq=function(a,s){var l=lines(readIn(a,s,"uniq"));return l.filter(function(v,i){return i===0||v!==l[i-1];}).join("\n");};
+C.rev=function(a,s){return lines(readIn(a,s,"rev")).map(function(v){return v.split("").reverse().join("");}).join("\n");};
+C.nl=function(a,s){return lines(readIn(a,s,"nl")).map(function(v,i){return String(i+1).padStart(6)+"  "+v;}).join("\n");};
+C.seq=function(a){var x=a.map(Number),f=x.length>1?x[0]:1,l=x[x.length-1],o=[];for(var i=f;i<=l&&o.length<10000;i++)o.push(i);return o.join("\n");};
+C.clear=function(){out.innerHTML="";return "";};
+C.date=function(){return new Date().toString();};
+C.cal=function(){
+  var n=new Date(),y=n.getFullYear(),m=n.getMonth(),f=new Date(y,m,1).getDay(),dm=new Date(y,m+1,0).getDate();
+  var nm=["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
+  var h=nm[m]+" "+y,o=new Array(Math.max(0,Math.floor((20-h.length)/2))+1).join(" ")+h+"\nMi Se Se Ra Ka Ju Sa\n".replace("Mi Se Se Ra Ka Ju Sa","Mg Sn Sl Rb Km Jm Sb");
+  var i;for(i=0;i<f;i++)o+="   ";
+  for(var d=1;d<=dm;d++){o+=String(d).padStart(2)+((f+d)%7===0?"\n":" ");}
+  return o;
+};
+C.whoami=function(){return "u0_a1";};
+C.hostname=function(){return "localhost";};
+C.uname=function(a){return a.indexOf("-a")>=0?"Linux localhost 5.10.0 #1 SMP PREEMPT aarch64 Android (simulasi)":"Linux";};
+C.uptime=function(){return "up "+fmtUp();};
+C.free=function(){return "              total        used        free\nMem:        3.8Gi       1.2Gi       2.6Gi\nSwap:       1.0Gi          0B       1.0Gi";};
+C.df=function(){return "Filesystem     Size  Used Avail Use% Mounted on\n/data         54G   21G   33G  39% /data\n/home         1.0M  "+Math.ceil(JSON.stringify(fs).length/1024)+"K  1000K   1% /home";};
+C.ps=function(){return "  PID TTY          TIME CMD\n    1 pts/0    00:00:00 bash\n   42 pts/0    00:00:00 ps";};
+C.top=function(){return "Tasks: 2 total, 1 running\n%Cpu(s):  3.1 us,  1.0 sy\nMiB Mem: 3891 total, 2660 free, 1231 used\n\n  PID USER   %CPU %MEM CMD\n    1 u0_a1   0.0  0.1 bash\n   42 u0_a1   0.3  0.0 top";};
+C.env=function(){return Object.keys(env).map(function(k){return k+"="+env[k];}).join("\n");};
+C["export"]=function(a){a.forEach(function(x){var m=x.match(/^(\w+)=(.*)$/);if(m)env[m[1]]=m[2];});return "";};
+C.alias=function(a){
+  if(!a.length)return Object.keys(aliases).map(function(k){return "alias "+k+"='"+aliases[k]+"'";}).join("\n");
+  a.join(" ").replace(/(\w+)=(?:'([^']*)'|"([^"]*)"|(\S+))/g,function(_,k,x,y,z){aliases[k]=x||y||z;});return "";
+};
+C.which=function(a){return C[a[0]]||NEED[a[0]]?"/usr/bin/"+a[0]:"";};
+C.history=function(){return hist.map(function(h,i){return String(i+1).padStart(4)+"  "+h;}).join("\n");};
+C.neofetch=function(){
+  var ua=navigator.userAgent.match(/(Chrome|Firefox|Edg|Safari)\/[\d.]+/);
+  return "u0_a1@localhost\n--------------\nOS: Termux Laptop (simulasi)\nShell: bash-web\nBrowser: "+(ua?ua[0]:"?")+"\nLayar: "+screen.width+"x"+screen.height+"\nUptime: "+fmtUp()+"\nPaket: "+inst.length+" (pkg)\nFile: "+Object.keys(fs).length;
+};
+C.exit=function(){print("Sesi ditutup. Muat ulang halaman untuk mulai lagi.","y");inp.disabled=true;return "";};
+C.sleep=async function(a){await sleep(Math.min(+a[0]||1,10)*1000);return "";};
+C.js=function(a){try{return String(eval(a.join(" ")));}catch(e){fail(e.message);}};
+C.calc=function(a){var e=a.join(" ");if(!/^[\d\s+\-*\/().%^e]+$/i.test(e))fail("calc: hanya angka dan + - * / ( ) %");try{return String(eval(e.replace(/\^/g,"**")));}catch(x){fail("calc: ekspresi salah");}};
+C.theme=function(a){
+  var t={hijau:["#00e676"],putih:["#e0e0e0"],biru:["#64b5f6"],kuning:["#ffd54f"]};
+  if(!t[a[0]])return "pemakaian: theme hijau|putih|biru|kuning";
+  term.style.color=t[a[0]][0];return "";
+};
+C["termux-setup-storage"]=function(){if(!("/home/storage" in fs)){fs["/home/storage"]=null;fs["/home/storage/downloads"]=null;fs["/home/storage/shared"]=null;save();}return "Folder ~/storage dibuat (simulasi).";};
+C["termux-info"]=function(){return "Termux Laptop v2 (simulasi)\nPaket terpasang: "+(inst.join(", ")||"-");};
+C.chmod=function(){return "";};
+C.ping=async function(a){
+  var h=a[0]||"localhost",o="PING "+h+" (simulasi)";
+  print(o);for(var i=0;i<3;i++){await sleep(400);print("64 bytes dari "+h+": icmp_seq="+(i+1)+" time="+(10+Math.floor(Math.random()*20))+" ms");}
+  return "--- "+h+" ---\n3 paket dikirim, 3 diterima, 0% loss";
+};
+async function web(a,cmd,save2){
+  need(cmd);
+  var u=a.filter(function(x){return x[0]!=="-";})[0];
+  if(!u)fail(cmd+": perlu URL");
+  if(!/^https?:\/\//.test(u))u="https://"+u;
+  try{
+    var r=await fetch(u),t=await r.text();
+    if(save2){var n=u.split("/").pop()||"index.html";fs[resolve(n)]=t;save();return "Tersimpan: "+n+" ("+t.length+" byte)";}
+    return t.slice(0,3000);
+  }catch(e){fail(cmd+": gagal ("+e.message+"). Banyak situs memblokir akses dari browser (CORS).");}
+}
+C.curl=function(a){return web(a,"curl",false);};
+C.wget=function(a){return web(a,"wget",true);};
+C.pkg=async function(a){
+  var s=a[0],names=a.slice(1);
+  if(s==="install"||s==="i"){
+    if(!names.length)fail("pkg install: perlu nama paket");
+    for(var i=0;i<names.length;i++){
+      var n=names[i];
+      if(!PKGS[n])fail("pkg: paket '"+n+"' tidak ada. Coba: pkg search");
+      if(inst.indexOf(n)>=0){print(n+" sudah terpasang.","y");continue;}
+      print("Mengunduh "+n+" ...");await sleep(500);print("Memasang "+n+" ...");await sleep(500);
+      inst.push(n);save();print(n+" berhasil dipasang.","g");
+    }
+    return "";
   }
+  if(s==="remove"||s==="uninstall"){names.forEach(function(n){var i=inst.indexOf(n);if(i<0)fail("pkg: "+n+" belum terpasang");inst.splice(i,1);});save();return "Dihapus.";}
+  if(s==="update"||s==="upgrade"){print("Memeriksa pembaruan ...");await sleep(600);return "Semua paket sudah terbaru.";}
+  if(s==="list-installed")return inst.length?inst.join("\n"):"(belum ada paket terpasang)";
+  if(s==="search"||s==="list-all"){return Object.keys(PKGS).filter(function(k){return !names[0]||k.indexOf(names[0])>=0;}).map(function(k){return k+(inst.indexOf(k)>=0?" [terpasang]":"")+" - "+PKGS[k];}).join("\n");}
+  return "pemakaian: pkg install|remove|update|upgrade|list-installed|search";
+};
+C.python=function(a){
+  need("python");
+  var i=a.indexOf("-c");
+  if(i>=0)return pyRun(a.slice(i+1).join(" "));
+  if(a[0]){var p=resolve(a[0]);if(!isFile(p))fail("python: file '"+a[0]+"' tidak ada");return pyRun(fs[p]);}
+  return "Python (simulasi). Pakai: python -c \"print(1+2)\" atau python file.py (hanya print).";
+};
+C.node=function(a){
+  need("node");
+  var i=a.indexOf("-e");
+  if(i>=0)return nodeRun(a.slice(i+1).join(" "));
+  if(a[0]){var p=resolve(a[0]);if(!isFile(p))fail("node: file '"+a[0]+"' tidak ada");return nodeRun(fs[p]);}
+  return "Pakai: node -e \"console.log(1+2)\" atau node file.js";
+};
+C.cowsay=function(a,s){need("cowsay");return cowsay(a.join(" ")||s||"Muu!");};
+C.figlet=function(a){need("figlet");return figlet(a.join(" ")||"HALO");};
+C.php=function(){need("php");return "";};C.ruby=function(){need("ruby");return "";};
+C.git=function(a){
+  need("git");
+  var g=gits[cwd],s=a[0];
+  if(s==="--version")return "git version 2.43.0 (simulasi)";
+  if(s==="init"){gits[cwd]={staged:[],snap:{},log:[]};save();return "Repo git kosong dibuat di "+cwd+"/.git";}
+  if(!g)fail("fatal: bukan repo git (jalankan: git init)");
+  var files=kids(cwd).filter(function(n){return isFile(join(cwd,n));});
+  if(s==="add"){a.slice(1).forEach(function(n){if(n==="."){g.staged=files.slice();}else{if(!isFile(resolve(n)))fail("fatal: pathspec '"+n+"' tidak cocok");if(g.staged.indexOf(n)<0)g.staged.push(n);}});save();return "";}
+  if(s==="status"){
+    var un=files.filter(function(n){return g.staged.indexOf(n)<0&&g.snap[n]!==fs[join(cwd,n)];});
+    var o="Di branch main\n";
+    if(g.staged.length)o+="Perubahan siap di-commit:\n"+g.staged.map(function(n){return "\tfile baru/diubah: "+n;}).join("\n")+"\n";
+    if(un.length)o+="Belum dilacak/diubah:\n"+un.map(function(n){return "\t"+n;}).join("\n")+"\n";
+    if(!g.staged.length&&!un.length)o+="tidak ada yang perlu di-commit, working tree bersih";
+    return o.replace(/\n$/,"");
+  }
+  if(s==="commit"){
+    var i=a.indexOf("-m"),msg=i>=0?a.slice(i+1).join(" "):"";
+    if(!msg)fail("git commit: pakai -m \"pesan\"");
+    if(!g.staged.length)fail("tidak ada yang di-stage (git add dulu)");
+    g.staged.forEach(function(n){g.snap[n]=fs[join(cwd,n)];});
+    g.log.unshift({id:Math.random().toString(16).slice(2,9),msg:msg,t:new Date().toString()});
+    var c=g.staged.length;g.staged=[];save();
+    return "[main "+g.log[0].id+"] "+msg+"\n "+c+" file diubah";
+  }
+  if(s==="log")return g.log.length?g.log.map(function(c){return "commit "+c.id+"\nTanggal: "+c.t+"\n\n    "+c.msg+"\n";}).join("\n"):"belum ada commit";
+  return "git (simulasi): tersedia init, add, status, commit -m, log";
 };
 
-function run(raw) {
-  var line = raw.trim();
-  out.innerHTML += ps.innerHTML + esc(raw) + "\n";
-  if (!line) return;
-  hist.push(line); hi = hist.length;
-  var a = line.split(/\s+/), c = a.shift();
-  if (cmds.hasOwnProperty(c)) cmds[c](a, line); else print(c + ": perintah tidak ditemukan", "r");
+function editor(a){
+  var n=a[0];if(!n)fail("pemakaian: nano namafile");
+  var p=resolve(n);if(isDir(p))fail("nano: '"+n+"' adalah direktori");
+  return new Promise(function(res){
+    var ed=document.getElementById("ed"),ta=document.getElementById("eta");
+    document.getElementById("edh").textContent=n+"  —  Ctrl+S simpan, Ctrl+X keluar (tanpa simpan: Esc)";
+    ta.value=isFile(p)?fs[p]:"";ed.style.display="flex";ta.focus();
+    ta.onkeydown=function(e){
+      if(e.ctrlKey&&(e.key==="s"||e.key==="x")){e.preventDefault();fs[p]=ta.value;save();close("Tersimpan: "+n);}
+      else if(e.key==="Escape"){close("Dibatalkan.");}
+    };
+    function close(m){ed.style.display="none";ta.onkeydown=null;inp.focus();res(m);}
+  });
+}
+C.nano=editor;C.vim=editor;C.vi=editor;C.edit=editor;
+
+function tokenize(line){
+  var t=[],cur="",has=false,q=null,i=0;
+  function push(op){if(has||cur!==""){t.push({v:cur,op:false});}cur="";has=false;if(op)t.push({v:op,op:true});}
+  while(i<line.length){
+    var c=line[i];
+    if(q){
+      if(c===q){q=null;}
+      else if(q==='"'&&c==="$"){var m=line.slice(i).match(/^\$(\w+)/);if(m){cur+=env[m[1]]||"";i+=m[0].length;continue;}cur+=c;}
+      else cur+=c;
+    }else if(c==="'"||c==='"'){q=c;has=true;}
+    else if(c==="$"){var m2=line.slice(i).match(/^\$(\w+)/);if(m2){cur+=env[m2[1]]||"";i+=m2[0].length;has=true;continue;}cur+=c;}
+    else if(/\s/.test(c))push();
+    else if(c==="|"){push("|");}
+    else if(c===";"){push(";");}
+    else if(c==="&"&&line[i+1]==="&"){push("&&");i++;}
+    else if(c===">"){if(line[i+1]===">"){push(">>");i++;}else push(">");}
+    else cur+=c;
+    i++;
+  }
+  push();return t;
+}
+function expand(args){
+  var r=[];
+  args.forEach(function(x){
+    if(x.indexOf("*")<0&&x.indexOf("?")<0){r.push(x);return;}
+    var sl=x.lastIndexOf("/"),d=sl>=0?resolve(x.slice(0,sl)||"/"):cwd,m=glob(x.slice(sl+1)),f=kids(d).filter(function(n){return n[0]!=="."&&m(n);});
+    if(!f.length)r.push(x);else f.forEach(function(n){r.push(sl>=0?x.slice(0,sl+1)+n:n);});
+  });
+  return r;
+}
+async function runPipe(toks){
+  var cmds=[[]];
+  toks.forEach(function(t){if(t.op&&t.v==="|")cmds.push([]);else cmds[cmds.length-1].push(t);});
+  var data=null,last=null,redir=null;
+  for(var i=0;i<cmds.length;i++){
+    var ts=cmds[i],args=[];redir=null;
+    for(var j=0;j<ts.length;j++){
+      if(ts[j].op&&(ts[j].v===">"||ts[j].v===">>")){redir={m:ts[j].v,f:ts[j+1]&&ts[j+1].v};j++;}
+      else args.push(ts[j].v);
+    }
+    if(!args.length)continue;
+    var name=args.shift();
+    if(aliases[name]){var al=tokenize(aliases[name]).map(function(x){return x.v;});name=al.shift();args=al.concat(args);}
+    var fn=Object.prototype.hasOwnProperty.call(C,name)?C[name]:null;
+    if(!fn){
+      if(name==="sudo")fail("sudo: tidak ada di Termux (tidak perlu root).");
+      fail(name+": perintah tidak ditemukan");
+    }
+    if(name!=="echo"&&name!=="grep"&&name!=="js"&&name!=="calc")args=expand(args);
+    var r=await fn(args,data);
+    last=r;data=typeof r==="object"&&r!==null?r.text:String(r==null?"":r);
+    if(redir&&i===cmds.length-1){
+      if(!redir.f)fail("redirect: nama file kosong");
+      var p=resolve(redir.f);
+      fs[p]=(redir.m===">>"&&isFile(p)?fs[p]:"")+data+(data===""||data.slice(-1)==="\n"?"":"\n");save();
+      return;
+    }
+  }
+  if(last&&typeof last==="object")printH(last.html);
+  else if(data)print(data);
+}
+async function run(raw){
+  out.innerHTML+=ps.innerHTML+esc(raw)+"\n";
+  var line=raw.trim();if(!line)return;
+  hist.push(line);hi=hist.length;
+  var toks=tokenize(line),groups=[[]];
+  toks.forEach(function(t){if(t.op&&(t.v==="&&"||t.v===";"))groups.push([]);else groups[groups.length-1].push(t);});
+  try{for(var g=0;g<groups.length;g++)if(groups[g].length)await runPipe(groups[g]);}
+  catch(e){print(e.message,"r");}
 }
 
-inp.addEventListener("keydown", function (e) {
-  if (e.key === "Enter") { run(inp.value); inp.value = ""; prompt(); term.scrollTop = term.scrollHeight; }
-  else if (e.key === "ArrowUp") { if (hi > 0) inp.value = hist[--hi]; e.preventDefault(); }
-  else if (e.key === "ArrowDown") { inp.value = hi < hist.length - 1 ? hist[++hi] : (hi = hist.length, ""); e.preventDefault(); }
-  else if (e.key === "Tab") {
+inp.addEventListener("keydown",async function(e){
+  if(busy){e.preventDefault();if(e.ctrlKey&&e.key==="c"){}return;}
+  if(e.key==="Enter"){
+    var v=inp.value;inp.value="";busy=true;
+    await run(v);busy=false;setPrompt();term.scrollTop=term.scrollHeight;inp.focus();
+  }else if(e.key==="ArrowUp"){if(hi>0)inp.value=hist[--hi];e.preventDefault();}
+  else if(e.key==="ArrowDown"){inp.value=hi<hist.length-1?hist[++hi]:(hi=hist.length,"");e.preventDefault();}
+  else if(e.ctrlKey&&e.key==="l"){e.preventDefault();out.innerHTML="";}
+  else if(e.ctrlKey&&e.key==="c"){e.preventDefault();out.innerHTML+=ps.innerHTML+esc(inp.value)+"^C\n";inp.value="";}
+  else if(e.key==="Tab"){
     e.preventDefault();
-    var parts = inp.value.split(/\s+/), last = parts[parts.length - 1], slash = last.lastIndexOf("/");
-    var dir = resolve(slash >= 0 ? last.slice(0, slash + 1) || "/" : "."), pre = last.slice(slash + 1);
-    var m = children(dir).filter(function (n) { return n.indexOf(pre) === 0; });
-    if (m.length === 1) { parts[parts.length - 1] = last.slice(0, slash + 1) + m[0]; inp.value = parts.join(" "); }
+    var parts=inp.value.split(/\s+/),last=parts[parts.length-1],m;
+    if(parts.length===1){
+      m=Object.keys(C).filter(function(n){return n.indexOf(last)===0;});
+      if(m.length===1)inp.value=m[0]+" ";
+      else if(m.length>1)print(m.join("  "));
+    }else{
+      var sl=last.lastIndexOf("/"),dir=resolve(sl>=0?last.slice(0,sl+1)||"/":"."),pre=last.slice(sl+1);
+      m=kids(dir).filter(function(n){return n.indexOf(pre)===0;});
+      if(m.length===1){var full=last.slice(0,sl+1)+m[0];parts[parts.length-1]=full+(isDir(resolve(full))?"/":" ");inp.value=parts.join(" ");}
+      else if(m.length>1)print(m.join("  "));
+    }
   }
-  else if (e.ctrlKey && e.key === "l") { e.preventDefault(); out.innerHTML = ""; }
 });
 
 load();
-print("Selamat datang di Termux Laptop!", "g");
-print("Ketik 'help' untuk melihat perintah.\n");
-prompt();
-inp.focus();
+print("Selamat datang di Termux Laptop v2!","g");
+print("Ketik 'help' untuk daftar perintah. Coba: pkg install cowsay && cowsay halo\n");
+setPrompt();inp.focus();
 </script>
 </body>
 </html>
