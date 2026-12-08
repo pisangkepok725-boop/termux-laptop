@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Termux Laptop</title>
+<style>
+html,body{height:100%;margin:0;background:#000;color:#e0e0e0;font-family:Consolas,"DejaVu Sans Mono",monospace;font-size:15px}
+#bar{background:#1b1b1b;padding:6px 12px;color:#9e9e9e;font-size:13px;border-bottom:1px solid #333}
+#term{height:calc(100% - 32px);overflow-y:auto;padding:10px;box-sizing:border-box;white-space:pre-wrap;word-wrap:break-word;cursor:text}
+.g{color:#4caf50}.b{color:#64b5f6}.r{color:#ef5350}.y{color:#ffd54f}
+#line{display:flex}
+#in{flex:1;background:transparent;border:0;outline:0;color:#e0e0e0;font:inherit;caret-color:#4caf50}
+</style>
+</head>
+<body>
+<div id="bar">Termux Laptop &mdash; terminal simulasi di browser (bukan Termux Android asli)</div>
+<div id="term" onclick="document.getElementById('in').focus()">
+<div id="out"></div>
+<div id="line"><span id="ps"></span><input id="in" autocomplete="off" spellcheck="false" autofocus></div>
+</div>
+<script>
+var KEY = "termux-laptop-fs";
+var fs = null, cwd = "/home", hist = [], hi = 0;
+var out = document.getElementById("out"), inp = document.getElementById("in"), ps = document.getElementById("ps"), term = document.getElementById("term");
+
+function load() {
+  try { fs = JSON.parse(localStorage.getItem(KEY)); } catch (e) { fs = null; }
+  if (!fs) {
+    fs = { "/": null, "/home": null, "/home/halo.txt": "Halo! Selamat datang di Termux Laptop.\n" };
+  }
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(fs)); } catch (e) {} }
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+function print(s, c) { out.innerHTML += (c ? '<span class="' + c + '">' : "") + esc(s) + (c ? "</span>" : "") + "\n"; term.scrollTop = term.scrollHeight; }
+function prompt() { ps.innerHTML = '<span class="g">u0_a1</span>:<span class="b">' + esc(cwd === "/home" ? "~" : cwd) + "</span> $&nbsp;"; }
+
+function resolve(p) {
+  if (!p) return cwd;
+  var parts = (p[0] === "/" ? p : (p[0] === "~" ? "/home" + p.slice(1) : cwd + "/" + p)).split("/"), st = [];
+  for (var i = 0; i < parts.length; i++) {
+    if (!parts[i] || parts[i] === ".") continue;
+    if (parts[i] === "..") st.pop(); else st.push(parts[i]);
+  }
+  return "/" + st.join("/");
+}
+function isDir(p) { return p === "/" || (p in fs && fs[p] === null); }
+function isFile(p) { return p in fs && fs[p] !== null; }
+function children(d) {
+  var r = [], pre = d === "/" ? "/" : d + "/";
+  for (var k in fs) {
+    if (k !== d && k.indexOf(pre) === 0 && k.slice(pre.length).indexOf("/") < 0) r.push(k.slice(pre.length));
+  }
+  return r.sort();
+}
+
+var cmds = {
+  help: function () {
+    print("Perintah: help ls cd pwd cat echo mkdir touch rm clear date whoami uname neofetch history pkg python node git ping");
+    print("Tips: panah atas/bawah = riwayat, Tab = lengkapi nama.");
+  },
+  ls: function (a) {
+    var p = resolve(a[0]);
+    if (isFile(p)) return print(a[0]);
+    if (!isDir(p)) return print("ls: tidak dapat mengakses '" + a[0] + "': tidak ada", "r");
+    var c = children(p).map(function (n) { return isDir((p === "/" ? "" : p) + "/" + n) ? n + "/" : n; });
+    print(c.join("  "));
+  },
+  cd: function (a) {
+    var p = resolve(a[0] || "~");
+    if (isDir(p)) cwd = p; else print("cd: " + a[0] + ": tidak ada direktori itu", "r");
+  },
+  pwd: function () { print(cwd); },
+  cat: function (a) {
+    if (!a[0]) return print("cat: perlu nama file", "r");
+    var p = resolve(a[0]);
+    if (isFile(p)) print(fs[p].replace(/\n$/, "")); else print("cat: " + a[0] + ": tidak ada file itu", "r");
+  },
+  echo: function (a, raw) {
+    var m = raw.match(/^echo\s+(.*?)\s*(>>?)\s*(\S+)\s*$/);
+    if (m) {
+      var p = resolve(m[3]), t = m[1].replace(/^["']|["']$/g, "") + "\n";
+      fs[p] = (m[2] === ">>" && isFile(p) ? fs[p] : "") + t; save();
+    } else print(a.join(" ").replace(/^["']|["']$/g, ""));
+  },
+  mkdir: function (a) { a.forEach(function (n) { var p = resolve(n); if (p in fs) print("mkdir: '" + n + "' sudah ada", "r"); else { fs[p] = null; save(); } }); },
+  touch: function (a) { a.forEach(function (n) { var p = resolve(n); if (!(p in fs)) { fs[p] = ""; save(); } }); },
+  rm: function (a) {
+    var f = a.filter(function (x) { return x[0] !== "-"; });
+    f.forEach(function (n) {
+      var p = resolve(n);
+      if (!(p in fs)) return print("rm: '" + n + "' tidak ada", "r");
+      if (isDir(p) && a.join(" ").indexOf("-r") < 0) return print("rm: '" + n + "' adalah direktori (pakai -r)", "r");
+      for (var k in fs) if (k === p || k.indexOf(p + "/") === 0) delete fs[k];
+      save();
+    });
+  },
+  clear: function () { out.innerHTML = ""; },
+  date: function () { print(new Date().toString()); },
+  whoami: function () { print("u0_a1"); },
+  uname: function () { print("Linux localhost 5.10 #1 SMP aarch64 Android (simulasi)"); },
+  history: function () { hist.forEach(function (h, i) { print((i + 1) + "  " + h); }); },
+  neofetch: function () {
+    print("u0_a1@termux-laptop", "g");
+    print("OS: Termux Laptop (simulasi)\nShell: bash-web\nBrowser: " + navigator.userAgent.split(" ").slice(-1)[0] + "\nLayar: " + screen.width + "x" + screen.height);
+  },
+  pkg: function (a) {
+    if (a[0] === "install" && a[1]) {
+      print("Reading package lists... Done");
+      print("Menginstal " + a.slice(1).join(" ") + " ...", "y");
+      print("(simulasi: tidak ada paket sungguhan yang dipasang di browser)", "y");
+    } else if (a[0] === "update" || a[0] === "upgrade") print("Semua paket sudah terbaru.", "g");
+    else print("pemakaian: pkg install <paket> | pkg update");
+  },
+  python: function () { print("Python asli tidak ada di browser. Untuk JavaScript, ketik: js 1+2", "y"); },
+  node: function () { cmds.python(); },
+  git: function (a) { print(a[0] === "--version" ? "git version 2.x (simulasi)" : "git (simulasi): perintah belum tersedia di browser", "y"); },
+  ping: function (a) { print("PING " + (a[0] || "localhost") + " (simulasi)\n64 bytes: time=12 ms\n64 bytes: time=11 ms"); },
+  js: function (a, raw) {
+    try { print(String(eval(raw.replace(/^js\s+/, "")))); } catch (e) { print(e.message, "r"); }
+  }
+};
+
+function run(raw) {
+  var line = raw.trim();
+  out.innerHTML += ps.innerHTML + esc(raw) + "\n";
+  if (!line) return;
+  hist.push(line); hi = hist.length;
+  var a = line.split(/\s+/), c = a.shift();
+  if (cmds.hasOwnProperty(c)) cmds[c](a, line); else print(c + ": perintah tidak ditemukan", "r");
+}
+
+inp.addEventListener("keydown", function (e) {
+  if (e.key === "Enter") { run(inp.value); inp.value = ""; prompt(); term.scrollTop = term.scrollHeight; }
+  else if (e.key === "ArrowUp") { if (hi > 0) inp.value = hist[--hi]; e.preventDefault(); }
+  else if (e.key === "ArrowDown") { inp.value = hi < hist.length - 1 ? hist[++hi] : (hi = hist.length, ""); e.preventDefault(); }
+  else if (e.key === "Tab") {
+    e.preventDefault();
+    var parts = inp.value.split(/\s+/), last = parts[parts.length - 1], slash = last.lastIndexOf("/");
+    var dir = resolve(slash >= 0 ? last.slice(0, slash + 1) || "/" : "."), pre = last.slice(slash + 1);
+    var m = children(dir).filter(function (n) { return n.indexOf(pre) === 0; });
+    if (m.length === 1) { parts[parts.length - 1] = last.slice(0, slash + 1) + m[0]; inp.value = parts.join(" "); }
+  }
+  else if (e.ctrlKey && e.key === "l") { e.preventDefault(); out.innerHTML = ""; }
+});
+
+load();
+print("Selamat datang di Termux Laptop!", "g");
+print("Ketik 'help' untuk melihat perintah.\n");
+prompt();
+inp.focus();
+</script>
+</body>
+</html>
